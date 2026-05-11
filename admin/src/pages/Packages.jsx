@@ -9,54 +9,6 @@ import {
 import { useNavigate, useLocation } from "react-router-dom";
 import api from "../services/api";
 
-// DEFAULT DATA
-const defaultData = [
-  {
-    id: "PKG-2045",
-    name: "Tropical Paradise Getaway",
-    location: "Bali, Indonesia",
-    country: "Dubai",
-    duration: "7 Days, 6 Nights",
-    price: "1,299",
-    bookings: 458,
-    status: "Active",
-    updated: "Oct 24, 2023",
-  },
-  {
-    id: "PKG-2047",
-    name: "Alpine Winter Special",
-    location: "Zermatt, Switzerland",
-    country: "Europe",
-    duration: "5 Days, 4 Nights",
-    price: "1,800",
-    bookings: 82,
-    status: "Active",
-    updated: "Sep 15, 2023",
-  },
-  {
-    id: "PKG-1111",
-    name: "Amalfi Coast Tour",
-    location: "Italy, Europe",
-    country: "Europe",
-    duration: "10 Days, 9 Nights",
-    price: "2,450",
-    bookings: 124,
-    status: "Draft",
-    updated: "Nov 02, 2023",
-  },
-  {
-    id: "PKG-2046",
-    name: "Amalfi Coast Tour",
-    location: "Italy, Europe",
-    country: "Europe",
-    duration: "10 Days, 9 Nights",
-    price: "2,450",
-    bookings: 124,
-    status: "Draft",
-    updated: "Nov 02, 2023",
-  },
-];
-
 const Packages = () => {
   const [search, setSearch] = useState("");
   const [selectedPackage, setSelectedPackage] = useState(null);
@@ -67,59 +19,106 @@ const Packages = () => {
   const location = useLocation();
 
   const navigate = useNavigate();
-  const generatePackageId = (existing = []) => {
-    let id;
+  // const generatePackageId = (existing = []) => {
+  //   let id;
 
-    do {
-      id = `PKG-${Math.floor(1000 + Math.random() * 900000)}`;
-    } while (existing.some((pkg) => pkg.id === id));
+  //   do {
+  //     id = `PKG-${Math.floor(1000 + Math.random() * 900000)}`;
+  //   } while (existing.some((pkg) => pkg.id === id));
 
-    return id;
+  //   return id;
+  // };
+
+  const openPackageDetails = async (id) => {
+    try {
+      const res = await api.get(`/admin/packages/${id}`);
+
+      console.log("FULL PACKAGE 👉", res.data);
+
+      const pkg = res.data;
+
+      setSelectedPackage({
+        ...pkg,
+
+        // FIX DURATION (convert nights → days)
+        duration: `${pkg.totalDays || ((pkg.nights || 0) + 1)} Days`,
+
+        // FIX BOOKINGS (avoid undefined)
+        bookings: pkg.bookings ?? 0,
+
+        // FIX IMAGES (ensure array)
+        images: Array.isArray(pkg.images)
+          ? pkg.images
+          : pkg.image
+            ? [`http://localhost:8082${pkg.image}`]
+            : [],
+
+        // FIX ITINERARY (ensure safe structure)
+        itinerary: Array.isArray(pkg.itinerary) ? pkg.itinerary : [],
+
+        // FIX ACTIVITIES (optional but safe)
+        activities: Array.isArray(pkg.activities) ? pkg.activities : [],
+      });
+    } catch (err) {
+      console.error("❌ Package fetch error:", err);
+    }
   };
+
   const normalizePackage = (pkg = {}) => ({
-    ...pkg,
-    name: pkg.name || "",
+    id: pkg.id,
+
+    name: pkg.name || pkg.title || "",
+
     location: pkg.location || "",
+
     country: pkg.country || "",
+
     price: Number(pkg.price) || 0,
+
     bookings: Number(pkg.bookings) || 0,
-    description: pkg.description || "",
 
-    // 🔥 IMPORTANT FIX
-    images: Array.isArray(pkg.images) ? pkg.images : [],
+    description: pkg.description || pkg.overview || "",
 
-    hotels: pkg.hotels || [],
-    activities: pkg.activities || [],
-    itinerary: pkg.itinerary || [],
+    images: Array.isArray(pkg.images)
+      ? pkg.images
+      : pkg.image
+        ? pkg.image.startsWith("http")
+          ? [pkg.image]
+          : [`http://localhost:8082${pkg.image}`]
+        : [],
 
-    duration: pkg.duration || "",
-    status: pkg.status || "Draft",
-    updated: pkg.updated || new Date().toLocaleDateString(),
+    hotels: Array.isArray(pkg.hotels) ? pkg.hotels : [],
 
-    id:
-      pkg.id && pkg.id.startsWith("PKG-")
-        ? pkg.id
-        : `PKG-${Math.floor(1000 + Math.random() * 900000)}`,
+    activities: Array.isArray(pkg.activities) ? pkg.activities : [],
+
+    itinerary: Array.isArray(pkg.itinerary) ? pkg.itinerary : [],
+
+    duration:
+      pkg.duration ||
+      (pkg.totalDays
+        ? `${pkg.totalDays} Days`
+        : pkg.nights
+          ? `${pkg.nights + 1} Days`
+          : ""),
+
+    status: pkg.status || "Active",
+
+    updated:
+      pkg.updated ||
+      new Date().toLocaleDateString(),
   });
 
   useEffect(() => {
     const fetchPackages = async () => {
       try {
-        const res = await api.get("/packages");
+        const res = await api.get("/admin/packages");
 
-        const normalized = res.data.map((pkg, index) => ({
-          id: pkg.id, // ✅ REAL UUID (IMPORTANT)
-          name: pkg.title, // ✅ FIXED
-          location: pkg.location,
-          duration: `${pkg.nights || 1} Days`, // ✅ FIXED
-          price: pkg.price || 0,
-          bookings: 0, // ❗ not available yet
-          status: "Active", // ❗ default for now
-          updated: new Date().toLocaleDateString(),
+        console.log("PACKAGES API 👉", res.data);
 
-          // ✅ VERY IMPORTANT FIX
-          images: pkg.image ? [`http://localhost:8082${pkg.image}`] : [],
-        }));
+        const normalized = res.data.map(normalizePackage);
+
+        console.log("NORMALIZED 👉", normalized);
+
         setPackagesData(normalized);
       } catch (err) {
         console.error("Packages fetch error:", err);
@@ -136,40 +135,36 @@ const Packages = () => {
     // ✅ safer filtering
     const matchesTab =
       activeTab === "All" ||
-      p.country === activeTab ||
-      p.location === activeTab;
-
+      (p.location && p.location.toLowerCase() === activeTab.toLowerCase());
     return matchesSearch && matchesTab;
   });
 
-  // ✅ CORRECT PLACE FOR DELETE HANDLER
-  const handleDelete = () => {
+  // DELETE HANDLER — calls backend then removes from UI
+  const handleDelete = async () => {
     if (!deleteModal) return;
 
     const deleteId = deleteModal.id;
 
-    setDeleteModal(null);
+    try {
+      await api.delete(`/admin/packages/${deleteId}`);
 
-    const updated = packagesData.filter((pkg) => pkg.id !== deleteId);
+      setDeleteModal(null);
+      setPackagesData((prev) => prev.filter((pkg) => pkg.id !== deleteId));
 
-    setPackagesData(updated);
-    localStorage.setItem("packages", JSON.stringify(updated));
+      if (selectedPackage?.id === deleteId) {
+        setSelectedPackage(null);
+      }
 
-    if (selectedPackage?.id === deleteId) {
-      setSelectedPackage(null);
+      setOpenMenu(null);
+    } catch (err) {
+      console.error("Delete failed:", err);
+      alert("Failed to delete package. Please try again.");
+      setDeleteModal(null);
     }
-
-    setOpenMenu(null);
   };
-  const sorted = [...packagesData].sort(
-    (a, b) => new Date(b.updated) - new Date(a.updated),
-  );
-  useEffect(() => {
-    if (location.state?.refresh) {
-      const stored = JSON.parse(localStorage.getItem("packages"));
-      if (stored) setPackagesData(stored.map(normalizePackage));
-    }
-  }, [location]);
+  // const sorted = [...packagesData].sort(
+  //   (a, b) => new Date(b.updated) - new Date(a.updated),
+  // );
   useEffect(() => {
     const handleClick = () => setOpenMenu(null);
     window.addEventListener("click", handleClick);
@@ -203,6 +198,8 @@ const Packages = () => {
     ),
   ];
   const imgs = selectedPackage?.images || [];
+  const itinerary = selectedPackage?.itinerary || [];
+  const activities = selectedPackage?.activities || [];
 
   const displayImages = [imgs[0], imgs[1] || imgs[0], imgs[2] || imgs[0]];
   const toggleStatus = (id) => {
@@ -218,7 +215,7 @@ const Packages = () => {
     });
 
     setPackagesData(updated);
-    localStorage.setItem("packages", JSON.stringify(updated));
+
   };
 
   return (
@@ -264,9 +261,8 @@ const Packages = () => {
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
-            className={`px-4 py-1 rounded-full text-sm ${
-              activeTab === tab ? "bg-blue-600 text-white" : "bg-gray-200"
-            }`}
+            className={`px-4 py-1 rounded-full text-sm ${activeTab === tab ? "bg-blue-600 text-white" : "bg-gray-200"
+              }`}
           >
             {tab}
           </button>
@@ -314,7 +310,7 @@ const Packages = () => {
                   {/* ID */}
                   <td
                     className="px-4 py-3 text-left text-blue-600 whitespace-nowrap cursor-pointer"
-                    onClick={() => setSelectedPackage(p)}
+                    onClick={() => openPackageDetails(p.id)}
                   >
                     #{p.id.substring(0, 6)}
                   </td>
@@ -329,7 +325,7 @@ const Packages = () => {
                       <div>
                         <p
                           className="font-medium truncate cursor-pointer hover:underline"
-                          onClick={() => setSelectedPackage(p)}
+                          onClick={() => openPackageDetails(p.id)}
                         >
                           {p.name}
                         </p>
@@ -513,7 +509,7 @@ const Packages = () => {
                     </h3>
 
                     <ul className="text-sm space-y-2">
-                      {selectedPackage.itinerary?.map((day, i) => (
+                      {itinerary.map((day, i) => (
                         <li key={i}>
                           • Day {i + 1}: {day.title || "No title"}
                         </li>

@@ -1,30 +1,57 @@
 import { useState, useEffect } from "react";
-import { FaSearch, FaEllipsisV, FaTimes } from "react-icons/fa";
-import api from "../services/api"; // ✅ FIX: IMPORT ADDED
+import {
+  FaSearch,
+  FaEllipsisV,
+  FaTimes,
+  FaEnvelope,
+  FaPhone,
+  FaCalendarAlt,
+  FaPlane,
+  FaHistory,
+} from "react-icons/fa";
+import api from "../services/api";
 
 const Users = () => {
   const [users, setUsers] = useState([]);
   const [search, setSearch] = useState("");
   const [selectedUser, setSelectedUser] = useState(null);
+  const [userBookings, setUserBookings] = useState([]);
   const [openMenu, setOpenMenu] = useState(null);
   const [filter, setFilter] = useState("All");
+  const [sortBy, setSortBy] = useState("newest");
+  const [deleteModal, setDeleteModal] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
 
-  // 🔥 FETCH USERS FROM BACKEND
+  const perPage = 10;
+
+  /* ================= FETCH USERS ================= */
   useEffect(() => {
     const fetchUsers = async () => {
       try {
         const res = await api.get("/admin/users");
 
-        const formatted = res.data.map((u) => ({
-  id: u.id,
-  name: u.name,
-  email: u.email,
-  phone: u.mobile,
-  bookings: u.bookingCount,
-  profileImage: u.profileImage, // ✅ ADD THIS
-  status: "Active",
-  joined: "N/A",
-}));
+        const formatted = res.data.map((u, index) => ({
+          id: u.id,
+          shortId: `#YT-${String(index + 10001).slice(-5)}`,
+          name: u.name,
+          email: u.email,
+          phone: u.mobile,
+          bookings: u.bookingCount || 0,
+          spending: u.totalSpending || 0,
+          profileImage: u.profileImage
+            ? u.profileImage.startsWith("http")
+              ? u.profileImage
+              : `http://localhost:8082${u.profileImage}`
+            : null,
+          status: "Active",
+          joined: u.createdAt
+            ? new Date(u.createdAt).toLocaleDateString("en-US", {
+                year: "numeric",
+                month: "short",
+                day: "2-digit",
+              })
+            : "N/A",
+        }));
 
         setUsers(formatted);
       } catch (err) {
@@ -35,24 +62,92 @@ const Users = () => {
     fetchUsers();
   }, []);
 
-  // 🔍 FILTER
-  const filteredUsers = users.filter((u) => {
-    const matchesSearch = u.name
-      .toLowerCase()
-      .includes(search.toLowerCase());
+  /* ================= FETCH BOOKINGS ================= */
+  useEffect(() => {
+    if (!selectedUser) {
+      setUserBookings([]);
+      return;
+    }
 
-    const matchesFilter = filter === "All" || u.status === filter;
+    const fetchBookings = async () => {
+      try {
+        const res = await api.get(
+          `/admin/users/${selectedUser.id}/bookings`
+        );
 
-    return matchesSearch && matchesFilter;
-  });
+        setUserBookings(res.data || []);
+      } catch {
+        setUserBookings([]);
+      }
+    };
 
-  // 🔁 TOGGLE STATUS (UI ONLY)
+    fetchBookings();
+  }, [selectedUser]);
+
+  /* ================= LOCK BODY SCROLL ================= */
+  useEffect(() => {
+    if (selectedUser || deleteModal) {
+      document.body.style.overflow = "hidden";
+    } else {
+      document.body.style.overflow = "auto";
+    }
+
+    return () => {
+      document.body.style.overflow = "auto";
+    };
+  }, [selectedUser, deleteModal]);
+
+  /* ================= FILTER + SORT ================= */
+  const filteredUsers = users
+    .filter((u) => {
+      const q = search.toLowerCase();
+
+      const matchesSearch =
+        u.name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.shortId.toLowerCase().includes(q);
+
+      const matchesFilter =
+        filter === "All" || u.status === filter;
+
+      return matchesSearch && matchesFilter;
+    })
+    .sort((a, b) => {
+      if (sortBy === "newest")
+        return b.shortId.localeCompare(a.shortId);
+
+      if (sortBy === "oldest")
+        return a.shortId.localeCompare(b.shortId);
+
+      if (sortBy === "name")
+        return a.name.localeCompare(b.name);
+
+      if (sortBy === "bookings")
+        return b.bookings - a.bookings;
+
+      return 0;
+    });
+
+  /* ================= PAGINATION ================= */
+  const totalPages = Math.ceil(
+    filteredUsers.length / perPage
+  );
+
+  const paginatedUsers = filteredUsers.slice(
+    (currentPage - 1) * perPage,
+    currentPage * perPage
+  );
+
+  /* ================= TOGGLE STATUS ================= */
   const toggleStatus = (id) => {
     const updated = users.map((u) =>
       u.id === id
         ? {
             ...u,
-            status: u.status === "Active" ? "Inactive" : "Active",
+            status:
+              u.status === "Active"
+                ? "Inactive"
+                : "Active",
           }
         : u
     );
@@ -62,143 +157,275 @@ const Users = () => {
     if (selectedUser?.id === id) {
       setSelectedUser((prev) => ({
         ...prev,
-        status: prev.status === "Active" ? "Inactive" : "Active",
+        status:
+          prev.status === "Active"
+            ? "Inactive"
+            : "Active",
       }));
     }
   };
 
-  // ❌ DELETE USER (CONNECTED TO BACKEND)
-  const deleteUser = async (id) => {
+  /* ================= DELETE USER ================= */
+  const deleteUser = async () => {
+    if (!deleteModal) return;
+
     try {
-      await api.delete(`/admin/users/${id}`);
+      await api.delete(`/admin/users/${deleteModal.id}`);
 
-      const updated = users.filter((u) => u.id !== id);
-      setUsers(updated);
+      setUsers((prev) =>
+        prev.filter((u) => u.id !== deleteModal.id)
+      );
 
-      setSelectedUser(null);
+      if (selectedUser?.id === deleteModal.id) {
+        setSelectedUser(null);
+      }
+
+      setDeleteModal(null);
+      setOpenMenu(null);
     } catch (err) {
       console.error("Delete failed:", err);
+
+      alert("Failed to delete user.");
+      setDeleteModal(null);
     }
+  };
+
+  /* ================= FORMAT SPENDING ================= */
+  const formatSpending = (amount) => {
+    if (amount >= 100000)
+      return `${(amount / 100000).toFixed(1)}L`;
+
+    if (amount >= 1000)
+      return `${(amount / 1000).toFixed(1)}k`;
+
+    return amount.toFixed(0);
   };
 
   return (
     <div className="max-w-[1400px] relative">
-      {/* HEADER */}
+      {/* ================= HEADER ================= */}
       <div className="mb-6">
-        <h1 className="text-2xl font-semibold">Users Management</h1>
+        <h1 className="text-2xl font-semibold text-gray-800">
+          Users Management
+        </h1>
+
         <p className="text-gray-500 text-sm">
-          Manage registered users across the platform.
+          Manage registered users and control their
+          access to the platform.
         </p>
       </div>
 
-      {/* FILTER BAR */}
-      <div className="bg-white p-4 rounded-xl shadow mb-6 flex justify-between items-center">
-        <div className="flex items-center gap-4">
+      {/* ================= FILTER BAR ================= */}
+      <div className="bg-white p-4 rounded-xl shadow-sm mb-6 flex flex-wrap justify-between items-center gap-4">
+        <div className="flex items-center gap-4 flex-wrap">
           <div className="relative">
-            <FaSearch className="absolute top-3 left-3 text-gray-400" />
+            <FaSearch className="absolute top-3 left-3 text-gray-400 text-sm" />
+
             <input
               type="text"
-              placeholder="Search users..."
-              className="pl-9 pr-4 py-2 w-[260px] border rounded-lg"
+              placeholder="Search for name, email or ID..."
+              className="pl-9 pr-4 py-2 w-[300px] border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-400"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setCurrentPage(1);
+              }}
             />
           </div>
 
           <select
-            className="px-4 py-2 border rounded-lg"
+            className="px-4 py-2 border border-gray-200 rounded-lg text-sm text-gray-600"
             value={filter}
-            onChange={(e) => setFilter(e.target.value)}
+            onChange={(e) => {
+              setFilter(e.target.value);
+              setCurrentPage(1);
+            }}
           >
-            <option value="All">All Users</option>
+            <option value="All">All Status</option>
             <option value="Active">Active</option>
             <option value="Inactive">Inactive</option>
           </select>
-        </div>
 
-        <div className="flex gap-6 text-sm">
-          <p>
-            <span className="font-semibold">{users.length}</span> Total Users
-          </p>
+          <select
+            className="px-4 py-2 border border-gray-200 rounded-lg text-sm text-gray-600"
+            value={sortBy}
+            onChange={(e) =>
+              setSortBy(e.target.value)
+            }
+          >
+            <option value="newest">
+              Sort by: Newest
+            </option>
+            <option value="oldest">
+              Sort by: Oldest
+            </option>
+            <option value="name">
+              Sort by: Name
+            </option>
+            <option value="bookings">
+              Sort by: Bookings
+            </option>
+          </select>
         </div>
       </div>
 
-      {/* TABLE */}
-      <div className="bg-white rounded-xl shadow">
+      {/* ================= TABLE ================= */}
+      <div className="bg-white rounded-xl shadow-sm overflow-hidden">
         <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-gray-500">
-            <tr>
-              <th className="px-6 py-3 text-left">User ID</th>
-              <th className="px-6 py-3 text-left">User</th>
-              <th>Email</th>
-              <th>Phone</th>
-              <th className="text-center">Bookings</th>
-              <th className="text-center">Status</th>
-              <th className="text-center">Joined</th>
-              <th className="text-right px-6">Action</th>
+          <thead>
+            <tr className="bg-gray-50 text-gray-500 text-xs uppercase tracking-wider">
+              <th className="px-6 py-3 text-left">
+                <input type="checkbox" />
+              </th>
+
+              <th className="px-4 py-3 text-left">
+                Join Date
+              </th>
+
+              <th className="px-4 py-3 text-left">
+                User ID
+              </th>
+
+              <th className="px-4 py-3 text-left">
+                User
+              </th>
+
+              <th className="px-4 py-3 text-left">
+                Phone Number
+              </th>
+
+              <th className="px-4 py-3 text-center">
+                Bookings
+              </th>
+
+              <th className="px-4 py-3 text-center">
+                Status
+              </th>
+
+              <th className="px-4 py-3 text-right">
+                Action
+              </th>
             </tr>
           </thead>
 
           <tbody>
-            {filteredUsers.map((user) => (
-              <tr key={user.id} className="border-t hover:bg-gray-50">
-                <td className="px-6 py-4 text-blue-600">{user.id}</td>
+            {paginatedUsers.map((user) => (
+              <tr
+                key={user.id}
+                className="border-t border-gray-100 hover:bg-gray-50/50 transition cursor-pointer"
+                onClick={() =>
+                  setSelectedUser(user)
+                }
+              >
+                <td
+                  className="px-6 py-4"
+                  onClick={(e) =>
+                    e.stopPropagation()
+                  }
+                >
+                  <input type="checkbox" />
+                </td>
 
-                <td className="px-6 py-4">
+                <td className="px-4 py-4 text-gray-500">
+                  {user.joined}
+                </td>
+
+                <td className="px-4 py-4">
+                  <span className="text-blue-600 font-medium">
+                    {user.shortId}
+                  </span>
+                </td>
+
+                <td className="px-4 py-4">
                   <div className="flex items-center gap-3">
                     {user.profileImage ? (
-  <img
-    src={user.profileImage}
-    alt={user.name}
-    className="w-9 h-9 rounded-full object-cover"
-  />
-) : (
-  <div className="w-9 h-9 rounded-full bg-gray-300 flex items-center justify-center text-sm font-semibold text-white">
-    {user.name?.charAt(0)?.toUpperCase()}
-  </div>
-)}
-                    <span className="font-medium">{user.name}</span>
+                      <img
+                        src={user.profileImage}
+                        alt={user.name}
+                        className="w-9 h-9 rounded-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-9 h-9 rounded-full bg-gradient-to-br from-blue-400 to-purple-500 flex items-center justify-center text-sm font-semibold text-white">
+                        {user.name
+                          ?.charAt(0)
+                          ?.toUpperCase()}
+                      </div>
+                    )}
+
+                    <div>
+                      <p className="font-medium text-gray-800">
+                        {user.name}
+                      </p>
+
+                      <p className="text-xs text-gray-400">
+                        {user.email}
+                      </p>
+                    </div>
                   </div>
                 </td>
 
-                <td>{user.email}</td>
-                <td>{user.phone}</td>
-                <td className="text-center">{user.bookings}</td>
-
-                <td className="text-center">
-                  <button onClick={() => toggleStatus(user.id)}>
-                    <StatusBadge status={user.status} />
-                  </button>
+                <td className="px-4 py-4 text-gray-600">
+                  {user.phone}
                 </td>
 
-                <td className="text-center">{user.joined}</td>
+                <td className="px-4 py-4 text-center">
+                  {user.bookings}
+                </td>
 
-                <td className="px-6 text-right relative">
+                <td className="px-4 py-4 text-center">
+                  <StatusBadge
+                    status={user.status}
+                  />
+                </td>
+
+                <td
+                  className="px-4 py-4 text-right relative"
+                  onClick={(e) =>
+                    e.stopPropagation()
+                  }
+                >
                   <button
                     onClick={() =>
-                      setOpenMenu(openMenu === user.id ? null : user.id)
+                      setOpenMenu(
+                        openMenu === user.id
+                          ? null
+                          : user.id
+                      )
                     }
+                    className="p-2 hover:bg-gray-100 rounded-lg"
                   >
-                    <FaEllipsisV />
+                    <FaEllipsisV className="text-gray-400" />
                   </button>
 
                   {openMenu === user.id && (
-                    <div className="absolute right-6 mt-2 w-36 bg-white border rounded-lg shadow z-50">
+                    <div className="absolute right-6 mt-1 w-40 bg-white border border-gray-100 rounded-xl shadow-lg z-50 overflow-hidden">
                       <button
                         onClick={() => {
                           setSelectedUser(user);
                           setOpenMenu(null);
                         }}
-                        className="w-full px-4 py-2 text-left hover:bg-gray-100 text-sm"
+                        className="w-full px-4 py-2.5 text-left hover:bg-gray-50 text-sm"
                       >
                         View Profile
                       </button>
 
                       <button
-                        onClick={() => deleteUser(user.id)}
-                        className="w-full px-4 py-2 text-left text-red-500 hover:bg-gray-100 text-sm"
+                        onClick={() =>
+                          toggleStatus(user.id)
+                        }
+                        className="w-full px-4 py-2.5 text-left hover:bg-gray-50 text-sm"
                       >
-                        Delete
+                        Toggle Status
+                      </button>
+
+                      <button
+                        onClick={() => {
+                          setDeleteModal(user);
+                          setOpenMenu(null);
+                        }}
+                        className="w-full px-4 py-2.5 text-left text-red-500 hover:bg-red-50 text-sm"
+                      >
+                        Delete User
                       </button>
                     </div>
                   )}
@@ -209,41 +436,200 @@ const Users = () => {
         </table>
       </div>
 
-      {/* DRAWER */}
+      {/* ================= PROFILE DRAWER ================= */}
       {selectedUser && (
-        <div className="fixed inset-0 z-50 flex">
+        <div className="fixed inset-0 z-[9999] flex overflow-hidden">
+          {/* Backdrop */}
           <div
-            className="flex-1 bg-black/30"
-            onClick={() => setSelectedUser(null)}
+            className="flex-1 bg-black/40"
+            onClick={() =>
+              setSelectedUser(null)
+            }
           />
 
-          <div className="w-[420px] bg-white h-full p-6">
-            <button
-              onClick={() => setSelectedUser(null)}
-              className="absolute right-4 top-4"
-            >
-              <FaTimes />
-            </button>
+          {/* Drawer */}
+          <div className="w-[400px] max-w-full bg-white h-screen shadow-2xl relative flex flex-col animate-in slide-in-from-right duration-300">
 
-            <h2 className="text-lg font-semibold">User Profile</h2>
-            <p className="text-xs text-gray-500 mb-4">
-              USER ID: #{selectedUser.id}
-            </p>
+            {/* Fixed Header */}
+            <div className="relative z-30 bg-white border-b border-gray-100 px-6 py-4 flex items-center justify-between shrink-0">
+              <div>
+                <h2 className="text-lg font-semibold text-gray-800">
+                  User Profile
+                </h2>
 
-            <h3 className="text-xl font-semibold mt-3">
-              {selectedUser.name}
-            </h3>
+                <p className="text-xs text-gray-400 mt-0.5">
+                  USER ID:{" "}
+                  {selectedUser.shortId}
+                </p>
+              </div>
 
-            <p>{selectedUser.email}</p>
-            <p>{selectedUser.phone}</p>
-
-            <div className="mt-6">
               <button
-                onClick={() => toggleStatus(selectedUser.id)}
-                className="px-4 py-2 bg-blue-500 text-white rounded"
+                onClick={() =>
+                  setSelectedUser(null)
+                }
+                className="p-2 hover:bg-gray-100 rounded-lg transition"
               >
-                Toggle Status
+                <FaTimes className="text-gray-400" />
               </button>
+            </div>
+
+            {/* Scrollable Content */}
+            <div className="flex-1 overflow-y-auto overscroll-contain scrollbar-thin scrollbar-thumb-gray-300 scrollbar-track-transparent">
+
+              {/* Profile Card */}
+              <div className="flex flex-col items-center px-6 py-6">
+                <div className="relative">
+                  {selectedUser.profileImage ? (
+                    <img
+                      src={
+                        selectedUser.profileImage
+                      }
+                      alt={selectedUser.name}
+                      className="w-24 h-24 rounded-full object-cover border-4 border-white shadow-lg"
+                    />
+                  ) : (
+                    <div className="w-24 h-24 rounded-full bg-gradient-to-br from-blue-400 to-purple-500 flex items-center justify-center text-3xl font-bold text-white shadow-lg">
+                      {selectedUser.name
+                        ?.charAt(0)
+                        ?.toUpperCase()}
+                    </div>
+                  )}
+
+                  {selectedUser.status ===
+                    "Active" && (
+                    <div className="absolute bottom-1 right-1 w-5 h-5 bg-green-500 border-2 border-white rounded-full"></div>
+                  )}
+                </div>
+
+                <h3 className="text-xl font-semibold mt-4 text-gray-800">
+                  {selectedUser.name}
+                </h3>
+
+                <div className="mt-4 space-y-3 w-full">
+                  <div className="flex items-center gap-3 text-sm text-gray-600">
+                    <FaEnvelope className="text-gray-400 w-4" />
+                    <span>
+                      {selectedUser.email}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-3 text-sm text-gray-600">
+                    <FaPhone className="text-gray-400 w-4" />
+                    <span>
+                      {selectedUser.phone}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-3 text-sm text-gray-600">
+                    <FaCalendarAlt className="text-gray-400 w-4" />
+                    <span>
+                      Joined{" "}
+                      {selectedUser.joined}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Stats */}
+              <div className="px-6 mb-6">
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="border border-gray-100 rounded-xl p-4 text-center">
+                    <p className="text-xs text-gray-400 uppercase tracking-wider">
+                      Bookings
+                    </p>
+
+                    <p className="text-2xl font-bold text-gray-800 mt-1">
+                      {selectedUser.bookings}
+                    </p>
+                  </div>
+
+                  <div className="border border-gray-100 rounded-xl p-4 text-center">
+                    <p className="text-xs text-gray-400 uppercase tracking-wider">
+                      Spending
+                    </p>
+
+                    <p className="text-2xl font-bold text-gray-800 mt-1">
+                      {formatSpending(
+                        selectedUser.spending
+                      )}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Recent Bookings */}
+              <div className="px-6 mb-6">
+                <div className="flex justify-between items-center mb-3">
+                  <h4 className="font-semibold text-gray-800">
+                    Recent Bookings
+                  </h4>
+
+                    {/* <button className="text-xs text-blue-600 hover:underline">
+                      View All
+                    </button> */}
+                </div>
+
+                {userBookings.length > 0 ? (
+                  <div className="space-y-3">
+                    {userBookings
+                      .slice(0, 3)
+                      .map((booking, i) => (
+                        <div
+                          key={i}
+                          className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl"
+                        >
+                          <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center">
+                            <FaPlane className="text-blue-600 text-sm" />
+                          </div>
+
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-medium text-gray-800 truncate">
+                              {
+                                booking.destination
+                              }{" "}
+                              Package
+                            </p>
+
+                            <p className="text-xs text-gray-400">
+                              ID:{" "}
+                              {booking.bookingRef ||
+                                "N/A"}
+                            </p>
+                          </div>
+
+                          <BookingStatusBadge
+                            status={
+                              booking.status
+                            }
+                          />
+                        </div>
+                      ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-400 text-center py-4">
+                    No bookings yet
+                  </p>
+                )}
+              </div>
+
+              {/* Actions */}
+              {/* <div className="px-6 pb-6 space-y-3">
+                <button
+                  onClick={() =>
+                    setDeleteModal(
+                      selectedUser
+                    )
+                  }
+                  className="w-full py-3 border border-red-200 text-red-500 rounded-xl text-sm font-medium hover:bg-red-50 transition"
+                >
+                  Block User
+                </button>
+
+                <button className="w-full py-3 border border-gray-200 text-gray-600 rounded-xl text-sm font-medium hover:bg-gray-50 transition flex items-center justify-center gap-2">
+                  <FaHistory className="text-sm" />
+                  History
+                </button>
+              </div> */}
             </div>
           </div>
         </div>
@@ -252,16 +638,49 @@ const Users = () => {
   );
 };
 
+/* ================= STATUS BADGES ================= */
+
 const StatusBadge = ({ status }) => (
   <span
-    className={`px-2 py-1 text-xs rounded ${
+    className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-full ${
       status === "Active"
-        ? "bg-green-100 text-green-600"
-        : "bg-red-100 text-red-600"
+        ? "bg-green-50 text-green-600"
+        : "bg-red-50 text-red-500"
     }`}
   >
+    <span
+      className={`w-1.5 h-1.5 rounded-full ${
+        status === "Active"
+          ? "bg-green-500"
+          : "bg-red-400"
+      }`}
+    />
+
     {status}
   </span>
 );
+
+const BookingStatusBadge = ({ status }) => {
+  const styles = {
+    CONFIRMED:
+      "bg-green-50 text-green-600",
+    PAYMENT_PENDING:
+      "bg-yellow-50 text-yellow-600",
+    CREATED: "bg-blue-50 text-blue-600",
+    CANCELLED:
+      "bg-red-50 text-red-500",
+  };
+
+  return (
+    <span
+      className={`px-2 py-1 text-xs font-medium rounded-full whitespace-nowrap ${
+        styles[status] ||
+        "bg-gray-100 text-gray-500"
+      }`}
+    >
+      {status || "Pending"}
+    </span>
+  );
+};
 
 export default Users;

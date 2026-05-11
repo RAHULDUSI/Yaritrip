@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { FaEye, FaEyeSlash } from "react-icons/fa";
 import { useNavigate } from "react-router-dom";
 import { useAuthStore } from "../../store/auth.store";
-import api from "../../services/api"
+import api from "../../services/api";
 
 import mountainImg from "../../assets/images/mountains.png";
 import Logo from "../../assets/images/logo2.png";
@@ -16,20 +16,20 @@ const AdminLogin = () => {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
-  // 🔄 Auto redirect if already logged in
   useEffect(() => {
     if (token) {
       navigate("/dashboard");
     }
   }, [token, navigate]);
 
-  // 🔐 Handle Login (BACKEND INTEGRATED)
   const handleLogin = async (e) => {
     e.preventDefault();
+    setError("");
 
     if (!email || !password) {
-      alert("Please enter email and password");
+      setError("Please enter email and password");
       return;
     }
 
@@ -41,32 +41,49 @@ const AdminLogin = () => {
         password,
       });
 
-      const token = res.data.token;
+      const data = res.data;
 
-      if (!token) {
+      if (!data.token) {
         throw new Error("Token not received");
       }
 
-      // ✅ SAVE TO STORE + LOCALSTORAGE
+      // Check if user has ADMIN role
+      if (data.role && data.role !== "ADMIN") {
+        setError("Access denied. Admin credentials required.");
+        return;
+      }
+
+      // Resolve profile image URL
+      const profileImg = data.profileImage
+        ? (data.profileImage.startsWith("http") ? data.profileImage : `http://localhost:8082${data.profileImage}`)
+        : "";
+
+      // Save to store + localStorage
       login({
-        token,
+        token: data.token,
         user: {
-          email,
-          role: "ADMIN",
+          id: data.id,
+          name: data.name,
+          email: data.email,
+          role: data.role || "ADMIN",
+          profileImage: profileImg,
         },
       });
 
-      localStorage.setItem("token", token);
+      localStorage.setItem("token", data.token);
 
       navigate("/dashboard");
-
     } catch (err) {
       console.error("Login error:", err);
 
       if (err.response?.status === 401) {
-        alert("Invalid credentials");
+        setError("Invalid email or password. Please try again.");
+      } else if (err.response?.status === 403) {
+        setError("Access denied. Admin credentials required.");
+      } else if (err.response?.data?.message) {
+        setError(err.response.data.message);
       } else {
-        alert("Server error. Try again.");
+        setError("Unable to connect to server. Please try again.");
       }
     } finally {
       setLoading(false);
@@ -117,6 +134,13 @@ const AdminLogin = () => {
             </p>
           </div>
 
+          {/* Error */}
+          {error && (
+            <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-600 text-sm rounded-lg text-center">
+              {error}
+            </div>
+          )}
+
           {/* Form */}
           <form onSubmit={handleLogin} className="space-y-5">
             {/* Email */}
@@ -128,7 +152,7 @@ const AdminLogin = () => {
                 type="email"
                 placeholder="admin@yaritrip.com"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => { setEmail(e.target.value); setError(""); }}
                 className="mt-1 w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
@@ -142,9 +166,9 @@ const AdminLogin = () => {
               <div className="relative mt-1">
                 <input
                   type={showPassword ? "text" : "password"}
-                  placeholder="admin123"
+                  placeholder="••••••••"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => { setPassword(e.target.value); setError(""); }}
                   className="w-full px-4 py-2 border rounded-lg outline-none focus:ring-2 focus:ring-blue-500"
                 />
 
@@ -161,7 +185,7 @@ const AdminLogin = () => {
             <button
               type="submit"
               disabled={loading}
-              className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg transition duration-200"
+              className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2.5 rounded-lg transition duration-200 font-medium disabled:bg-gray-400 disabled:cursor-not-allowed"
             >
               {loading ? "Logging in..." : "Login to Dashboard"}
             </button>

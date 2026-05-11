@@ -2,35 +2,39 @@ import axios from "axios";
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || "http://localhost:8082/api",
-  timeout: 50000, // ⏱️ 10 sec timeout
+  timeout: 30000,
 });
 
-// 🔐 REQUEST INTERCEPTOR
+// REQUEST INTERCEPTOR — attach JWT token (skip public auth endpoints)
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem("token");
+    const url = config.url || "";
+    const isPublicAuth =
+      url.includes("/auth/login") ||
+      url.includes("/auth/register");
 
-    if (token) {
+    const token = localStorage.getItem("token");
+    if (token && !isPublicAuth) {
       config.headers.Authorization = `Bearer ${token}`;
     }
-
     return config;
   },
   (error) => Promise.reject(error)
 );
 
-// 🚨 RESPONSE INTERCEPTOR
+// RESPONSE INTERCEPTOR — handle auth errors
 api.interceptors.response.use(
   (response) => response,
   (error) => {
     const status = error?.response?.status;
+    const requestUrl = error?.config?.url || "";
 
-    if (status === 401) {
+    // Don't redirect for auth endpoints (login, register)
+    const isAuthRequest = requestUrl.includes("/auth/");
+
+    if (status === 401 && !isAuthRequest) {
       console.warn("Unauthorized - Redirecting to login");
-
       localStorage.removeItem("token");
-
-      // redirect
       window.location.href = "/login";
     }
 
